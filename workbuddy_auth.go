@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -693,6 +694,47 @@ func applyWorkBuddyHeadersVariant(h http.Header, creds *workBuddyCredentials, va
 // applyWorkBuddyHeaders writes the chat identity for a credential's own realm.
 func applyWorkBuddyHeaders(h http.Header, creds *workBuddyCredentials) {
 	applyWorkBuddyHeadersVariant(h, creds, variantForCredentials(creds))
+}
+
+// applyChatConversationHeaders adds the conversation-identity triple the chat
+// endpoint requires.
+//
+// The international gateway answers a chat POST with 400 / 11128
+// "request illegal" unless all three ids are present and distinct — verified
+// against the live gateway: the same request that fails without them returns
+// 200 with them, and only X-Conversation-ID on its own is still rejected.
+//
+// They are sent to both realms. The domestic gateway tolerates their absence
+// today, but sending them only to one side is how a regression stays invisible:
+// it would surface as "international is broken" while the domestic path looks
+// healthy. The gateway checks the shape, not the provenance, so a random UUIDv4
+// per request is what the desktop client itself sends.
+//
+// Only the chat path calls this. Growth/check-in are a different surface with
+// its own expectations and must keep the plain identity headers.
+func applyChatConversationHeaders(h http.Header) {
+	h.Set("X-Conversation-ID", newConversationUUID())
+	h.Set("X-Conversation-Request-ID", newConversationUUID())
+	h.Set("X-Conversation-Message-ID", newConversationUUID())
+}
+
+// newConversationUUID returns a random RFC 4122 version 4 UUID.
+//
+// Not derived from the credential: the gateway treats a repeated id as a
+// duplicate rather than a new message, so each request needs its own.
+func newConversationUUID() string {
+	var b [16]byte
+	if _, errRead := rand.Read(b[:]); errRead != nil {
+		// crypto/rand does not fail in practice; fall back to a time-seeded
+		// value so a request is still made rather than panicking in a stream.
+		n := time.Now().UnixNano()
+		for i := 0; i < 16; i++ {
+			b[i] = byte(n >> (uint(i%8) * 8))
+		}
+	}
+	b[6] = (b[6] & 0x0f) | 0x40 // version 4
+	b[8] = (b[8] & 0x3f) | 0x80 // RFC 4122 variant
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
 // ---- tiny helpers ---------------------------------------------------------

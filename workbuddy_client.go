@@ -330,6 +330,7 @@ func (c *workBuddyClient) chatCompletions(ctx context.Context, creds *workBuddyC
 		return 0, nil, nil, errRequest
 	}
 	applyWorkBuddyHeaders(req.Header, creds)
+	applyChatConversationHeaders(req.Header)
 
 	resp, errDo := c.httpClient.Do(req)
 	if errDo != nil {
@@ -365,6 +366,7 @@ func (c *workBuddyClient) chatCompletionsStream(
 		return 0, nil, errRequest
 	}
 	applyWorkBuddyHeaders(req.Header, creds)
+	applyChatConversationHeaders(req.Header)
 	req.Header.Set("Accept", "text/event-stream")
 
 	resp, errDo := c.httpClient.Do(req)

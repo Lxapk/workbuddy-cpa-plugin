@@ -402,6 +402,78 @@ func TestApplyWorkBuddyHeadersGlobalOrigin(t *testing.T) {
 	}
 }
 
+// TestChatConversationTripleIsRequired pins the three headers the chat endpoint
+// demands, and that they differ per request.
+//
+// Verified against the live international gateway: a chat POST without them is
+// answered 400 / 11128 "request illegal"; adding all three turns the same
+// request into 200. Sending only X-Conversation-ID is still rejected, so all
+// three are load-bearing — dropping any one of them silently breaks
+// international accounts while the domestic path keeps working.
+func TestChatConversationTripleIsRequired(t *testing.T) {
+	h := http.Header{}
+	applyChatConversationHeaders(h)
+
+	keys := []string{"X-Conversation-ID", "X-Conversation-Request-ID", "X-Conversation-Message-ID"}
+	seen := map[string]string{}
+	for _, key := range keys {
+		value := h.Get(key)
+		if value == "" {
+			t.Fatalf("missing required header %s", key)
+		}
+		if !isUUIDv4(value) {
+			t.Errorf("%s = %q, want an RFC 4122 v4 UUID", key, value)
+		}
+		if prev, dup := seen[value]; dup {
+			t.Errorf("%s and %s share the value %q", prev, key, value)
+		}
+		seen[value] = key
+	}
+
+	// A repeated id is treated as a duplicate request rather than a new one, so
+	// each request must mint its own.
+	other := http.Header{}
+	applyChatConversationHeaders(other)
+	if other.Get("X-Conversation-Request-ID") == h.Get("X-Conversation-Request-ID") {
+		t.Error("conversation request id must differ per request")
+	}
+}
+
+// TestConversationTripleIsChatOnly keeps the triple off the identity headers.
+//
+// Growth and check-in are a different surface with their own expectations; the
+// triple belongs to the chat request alone.
+func TestConversationTripleIsChatOnly(t *testing.T) {
+	creds := &workBuddyCredentials{AccessToken: "tok", Domain: "www.workbuddy.ai", UID: "u-1"}
+	h := http.Header{}
+	applyWorkBuddyHeaders(h, creds)
+	for _, key := range []string{"X-Conversation-ID", "X-Conversation-Request-ID", "X-Conversation-Message-ID"} {
+		if got := h.Get(key); got != "" {
+			t.Errorf("%s = %q, the identity header set must not carry the conversation triple", key, got)
+		}
+	}
+}
+
+// isUUIDv4 reports whether s is a canonical lowercase RFC 4122 version-4 UUID.
+func isUUIDv4(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i, r := range s {
+		switch i {
+		case 8, 13, 18, 23:
+			if r != '-' {
+				return false
+			}
+		default:
+			if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f')) {
+				return false
+			}
+		}
+	}
+	return s[14] == '4' && (s[19] == '8' || s[19] == '9' || s[19] == 'a' || s[19] == 'b')
+}
+
 // TestIsWorkBuddyGlobalDomainMatchesSource ports a2/b.java:284 D().
 func TestIsWorkBuddyGlobalDomainMatchesSource(t *testing.T) {
 	cases := map[string]bool{
