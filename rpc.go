@@ -26,7 +26,7 @@ const (
 	// lower-case because it has to be; this is the name that appears in prose, so it
 	// carries the product's capitalisation.
 	pluginDisplayName = "WorkBuddy"
-	pluginVersion     = "0.1.8"
+	pluginVersion     = "0.1.9"
 	pluginAuthor      = "BlackHawk"
 	pluginRepo        = "https://github.com/router-for-me/CLIProxyAPI"
 )
@@ -424,12 +424,29 @@ func classifyUpstream(statusCode int, body []byte) upstreamError {
 			Type    string `json:"type"`
 			Code    string `json:"code"`
 		} `json:"error"`
+		// The WorkBuddy gateway answers its own rejections in a flat shape:
+		// {"code":11140,"msg":"request illegal"}. Without these the message
+		// fell back to the raw JSON text, so phrase matching saw the literal
+		// `{"code":11140,...}` and a request-shape rejection was classified as
+		// an authentication failure — the one class that retires an account.
+		Msg  string          `json:"msg"`
+		Code json.RawMessage `json:"code"`
 	}
 	if len(body) > 0 {
 		_ = json.Unmarshal(body, &doc)
 	}
 	err.Message = strings.TrimSpace(doc.Error.Message)
+	if err.Message == "" {
+		err.Message = strings.TrimSpace(doc.Msg)
+	}
 	err.Code = strings.TrimSpace(doc.Error.Code)
+	if err.Code == "" {
+		// `code` is sometimes a number (11140) and sometimes a string; read it
+		// through RawMessage so either spelling lands in the same place.
+		if len(doc.Code) > 0 && string(doc.Code) != "null" {
+			err.Code = strings.Trim(strings.TrimSpace(string(doc.Code)), `"`)
+		}
+	}
 	if err.Message == "" {
 		// The body may be a bare string rather than {"error":{...}}: the executor
 		// passes the frame text it captured, and an upstream can answer with a

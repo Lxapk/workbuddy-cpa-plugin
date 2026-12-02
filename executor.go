@@ -169,6 +169,13 @@ var requestContentPhrases = []string{
 	"invalid_request_error",
 	"non-stream chat request is currently not supported",
 	"non-stream chat request",
+	// The gateway's own wording when the leading role is not literally
+	// "system". It is a property of what the client sent (role spelling,
+	// ordering), not of the credential: retrying on another account fails
+	// identically and parked every account in turn.
+	"first message is not system prompt",
+	// Rejected frame/payload shape rather than a rejected credential.
+	"illegal api invocation",
 }
 
 // isRequestContentFailure reports whether the message describes a malformed
