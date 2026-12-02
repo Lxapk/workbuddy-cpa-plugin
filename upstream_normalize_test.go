@@ -304,3 +304,112 @@ func TestRepairToolCallIDsDropsOrphanResults(t *testing.T) {
 		}
 	}
 }
+
+// TestRoleCapitalisationIsNormalised pins the fix for a case where a client that
+// spells roles in capitals was rejected by the international gateway.
+//
+// The upstream compares the leading role against the literal "system":
+// "SYSTEM" and "System" both answer 400 / 11128 "first message is not system
+// prompt". Reading a role already lowercased, so the default-system insertion
+// concluded a system message was present and added nothing — and the raw
+// capitalised value went upstream unchanged. Every role must therefore be
+// rewritten to its canonical lowercase form, not just the two aliases.
+func TestRoleCapitalisationIsNormalised(t *testing.T) {
+	cases := []struct {
+		role string
+		want string
+	}{
+		{"system", "system"},
+		{"SYSTEM", "system"},
+		{"System", "system"},
+		{"USER", "user"},
+		{"Assistant", "assistant"},
+		{"developer", "system"},
+		{"Developer", "system"},
+	}
+	for _, c := range cases {
+		// 只验证 role 字面值被改写，故给两条消息且第二条固定 user，
+		// 避免首条非 system 时被插入默认提示干扰断言。
+		body := []byte(`{"model":"m","messages":[{"role":"system","content":"S"},{"role":"` + c.role + `","content":"x"}]}`)
+		out, errNormalise := normaliseUpstreamBody(body)
+		if errNormalise != nil {
+			t.Fatalf("%s: %v", c.role, errNormalise)
+		}
+		var doc struct {
+			Messages []map[string]json.RawMessage `json:"messages"`
+		}
+		if errUnmarshal := json.Unmarshal(out, &doc); errUnmarshal != nil {
+			t.Fatalf("%s: %v", c.role, errUnmarshal)
+		}
+		// 找到那条 content=="x" 的消息，验证它的 role
+		found := ""
+		for _, m := range doc.Messages {
+			var content string
+			_ = json.Unmarshal(m["content"], &content)
+			if content == "x" {
+				found = roleOf(m)
+				break
+			}
+		}
+		if found != c.want {
+			t.Errorf("role %q -> %q, want %q", c.role, found, c.want)
+		}
+	}
+}
+
+// TestCapitalisedSystemIsNotDuplicated guards against the aliasing change
+// regressing the default-system insertion: a message list whose only system
+// message is capitalised must not also receive the default prompt.
+func TestCapitalisedSystemIsNotDuplicated(t *testing.T) {
+	body := []byte(`{"model":"m","messages":[{"role":"SYSTEM","content":"MINE"},{"role":"user","content":"hi"}]}`)
+	out, errNormalise := normaliseUpstreamBody(body)
+	if errNormalise != nil {
+		t.Fatal(errNormalise)
+	}
+	var doc struct {
+		Messages []map[string]json.RawMessage `json:"messages"`
+	}
+	if errUnmarshal := json.Unmarshal(out, &doc); errUnmarshal != nil {
+		t.Fatal(errUnmarshal)
+	}
+	systems := 0
+	for _, m := range doc.Messages {
+		if roleOf(m) == "system" {
+			systems++
+		}
+	}
+	if systems != 1 {
+		t.Fatalf("system 消息数 = %d, want 1", systems)
+	}
+	if roleOf(doc.Messages[0]) != "system" {
+		t.Fatalf("首条 role = %q, want system", roleOf(doc.Messages[0]))
+	}
+}
+
+// TestUpstreamRoleAliasCanonicalisesCapitalisation tests the rewrite itself,
+// independent of the tool-pairing cleanup that would otherwise delete a stray
+// tool message before the assertion could see it.
+func TestUpstreamRoleAliasCanonicalisesCapitalisation(t *testing.T) {
+	cases := []struct {
+		in     string
+		want   string
+		rename bool
+	}{
+		{"system", "", false},
+		{"SYSTEM", "system", true},
+		{"System", "system", true},
+		{"USER", "user", true},
+		{"Assistant", "assistant", true},
+		{"TOOL", "tool", true},
+		{"developer", "system", true},
+		{"Developer", "system", true},
+		{"function", "tool", true},
+		{"", "", false},
+	}
+	for _, c := range cases {
+		got, rename := upstreamRoleAlias(c.in)
+		if got != c.want || rename != c.rename {
+			t.Errorf("upstreamRoleAlias(%q) = (%q,%v), want (%q,%v)", c.in, got, rename, c.want, c.rename)
+		}
+	}
+}

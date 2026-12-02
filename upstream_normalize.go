@@ -405,13 +405,37 @@ func normaliseRoles(messages []map[string]json.RawMessage) bool {
 }
 
 // upstreamRoleAlias maps a client role onto the upstream's vocabulary.
+//
+// Two things happen here, and the second one is load-bearing rather than
+// cosmetic: the upstream compares the first message's role against the literal
+// string "system". Verified against the live gateway, which answers
+//
+//	{"role":"system"}    -> 200
+//	{"role":"SYSTEM"}    -> 400 / 11128 "first message is not system prompt"
+//	{"role":"System"}    -> 400 / 11128 "first message is not system prompt"
+//
+// So a client that spells the role in any capitalisation was getting rejected
+// outright, and the failure looked like an account problem rather than a
+// formatting one. `roleOf` already lowercases when *reading*, which is why the
+// default-system insertion decided a system message was present and did not add
+// one — leaving the upstream to see a conversation that never starts with
+// system. Reporting the lowercase form as a rename keeps both sides agreeing.
 func upstreamRoleAlias(role string) (string, bool) {
-	switch strings.ToLower(strings.TrimSpace(role)) {
+	normalized := strings.ToLower(strings.TrimSpace(role))
+	switch normalized {
 	case "developer":
+		// The later spelling; the upstream only accepts "system".
 		return "system", true
 	case "function":
 		// The legacy pre-tool_calls spelling; the upstream only knows "tool".
 		return "tool", true
+	case "":
+		return "", false
+	}
+	// Pure capitalisation drift: rewrite it so the value sent upstream is the
+	// canonical lowercase token.
+	if role != normalized {
+		return normalized, true
 	}
 	return "", false
 }
