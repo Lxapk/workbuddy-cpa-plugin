@@ -14,7 +14,9 @@ func TestDailyUsageBucketsByCalendarDay(t *testing.T) {
 	log := newCallLog(100)
 	// 桶按面板展示的时区（北京时间）归类，所以测试也用那个时区构造时刻。若用 UTC 构造，
 	// 23:00 UTC 已经是次日 07:00，三条会落进同一天——那是正确行为，只是测不到跨天。
-	base := time.Date(2026, 3, 10, 23, 0, 0, 0, panelLocation)
+	// 日期相对今天：dailyUsage 已按 log_retention_days 裁剪，写死的旧日期会被正确丢弃。
+	today := nowPanel().In(panelLocation)
+	base := time.Date(today.Year(), today.Month(), today.Day(), 23, 0, 0, 0, panelLocation)
 
 	log.add(callRecord{ProviderID: "p", Model: "m", StartedAt: base, PromptTokens: 10, CompletionTokens: 1})
 	log.add(callRecord{ProviderID: "p", Model: "m", StartedAt: base.Add(30 * time.Minute), PromptTokens: 20, CompletionTokens: 2})
@@ -26,12 +28,14 @@ func TestDailyUsageBucketsByCalendarDay(t *testing.T) {
 		t.Fatalf("应有两个日桶，got %d: %+v", len(daily), daily)
 	}
 
-	if daily[0].Date != "2026-03-10" || daily[1].Date != "2026-03-11" {
-		t.Fatalf("日期不对: %+v", daily)
+	wantFirst := base.Format("2006-01-02")
+	wantSecond := base.Add(2 * time.Hour).Format("2006-01-02")
+	if daily[0].Date != wantFirst || daily[1].Date != wantSecond {
+		t.Fatalf("日期不对: %+v, want %s / %s", daily, wantFirst, wantSecond)
 	}
 	// 桶按时间升序，趋势图直接按顺序画。
 	if daily[0].Calls != 2 || daily[0].Prompt != 30 {
-		t.Errorf("3-10 桶 = %+v, want 2 calls / 30 prompt", daily[0])
+		t.Errorf("首桶 = %+v, want 2 calls / 30 prompt", daily[0])
 	}
 	if daily[1].Calls != 1 || daily[1].Prompt != 30 {
 		t.Errorf("3-11 桶 = %+v, want 1 call / 30 prompt", daily[1])
@@ -62,7 +66,9 @@ func TestDailyUsageCountsFailures(t *testing.T) {
 // 桶数有上限，且保留的是最近的若干天。
 func TestDailyUsageIsBounded(t *testing.T) {
 	log := newCallLog(100)
-	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	// 日期相对今天：dailyUsage 按 log_retention_days 裁剪，写死的旧日期会被正确丢弃。
+	today := nowPanel().In(panelLocation)
+	start := time.Date(today.Year(), today.Month(), today.Day(), 12, 0, 0, 0, panelLocation).AddDate(0, 0, -(dailyUsageKept + 5 - 1))
 
 	for day := 0; day < dailyUsageKept+5; day++ {
 		log.add(callRecord{ProviderID: "p", Model: "m", StartedAt: start.AddDate(0, 0, day)})
@@ -73,7 +79,7 @@ func TestDailyUsageIsBounded(t *testing.T) {
 		t.Fatalf("桶数应为 %d，got %d", dailyUsageKept, len(daily))
 	}
 	// 保留的是最后几天，最早的应已被丢弃。
-	if daily[0].Date == "2026-01-01" {
+	if daily[0].Date == start.Format("2006-01-02") {
 		t.Errorf("最早的桶应被丢弃，got %+v", daily[0])
 	}
 	want := start.AddDate(0, 0, 5).Format("2006-01-02")
@@ -85,7 +91,9 @@ func TestDailyUsageIsBounded(t *testing.T) {
 // 没有流量的一天不应被凭空插入 0 值——安静的周末和上游故障必须能区分开。
 func TestDailyUsageDoesNotInventEmptyDays(t *testing.T) {
 	log := newCallLog(100)
-	start := time.Date(2026, 2, 1, 12, 0, 0, 0, time.UTC)
+	// 日期相对今天，避免被保留期裁掉。
+	today := nowPanel().In(panelLocation)
+	start := time.Date(today.Year(), today.Month(), today.Day(), 12, 0, 0, 0, panelLocation).AddDate(0, 0, -3)
 
 	log.add(callRecord{ProviderID: "p", Model: "m", StartedAt: start})
 	log.add(callRecord{ProviderID: "p", Model: "m", StartedAt: start.AddDate(0, 0, 3)})

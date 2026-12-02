@@ -323,17 +323,31 @@ func statusSnapshot() map[string]any {
 	settings := state.settings.get()
 	now := time.Now()
 
-	lanes := state.pool.snapshot()
+	// Same source as the /accounts endpoint, deliberately.
+	//
+	// The pool snapshot only knows about accounts that have already served
+	// traffic — it is populated lazily from requests. A credential the operator
+	// had just signed in with therefore did not appear here until something
+	// called it, so this endpoint showed a shorter list than /accounts for the
+	// same moment. That reads as "an account went missing" and sends whoever is
+	// debugging it the wrong way.
+	accounts := listWorkBuddyAccounts()
+
 	providers := map[string]map[string]any{}
-	for _, lane := range lanes {
-		entry, ok := providers[lane.Provider]
+	for i := range accounts {
+		provider := workBuddyProviderKey
+		entry, ok := providers[provider]
 		if !ok {
 			entry = map[string]any{
-				"provider":         lane.Provider,
-				"total_accounts":   state.pool.totalCount(lane.Provider),
-				"healthy_accounts": state.pool.usableCount(lane.Provider, now),
+				"provider":         provider,
+				"total_accounts":   0,
+				"healthy_accounts": 0,
 			}
-			providers[lane.Provider] = entry
+			providers[provider] = entry
+		}
+		entry["total_accounts"] = entry["total_accounts"].(int) + 1
+		if accountUsable(&accounts[i], now) {
+			entry["healthy_accounts"] = entry["healthy_accounts"].(int) + 1
 		}
 	}
 
@@ -357,7 +371,7 @@ func statusSnapshot() map[string]any {
 		},
 		"settings":    settings.marshalForLog(),
 		"providers":   providerList,
-		"accounts":    lanes,
+		"accounts":    accounts,
 		"usage":       state.log.totals(),
 		"usage_daily": state.log.dailyUsage(),
 		// The per-hour series backs the 1-hour and 1-day views. Sent alongside the daily

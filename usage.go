@@ -68,6 +68,9 @@ type callLog struct {
 	daily []usageBucket
 	// hourly is the same accounting per hour, so the panel can show a rolling hour.
 	hourly []usageBucket
+	// store persists the counters across restarts. Nil for the in-memory tests
+	// that never touch disk.
+	store *usageStore
 }
 
 // usageBucket is one period of accounting. The same shape serves the hourly and the
@@ -116,6 +119,21 @@ func (l *callLog) rollDaily(rec callRecord) {
 	l.daily = foldBucket(l.daily, stamp.Format("2006-01-02"), dailyUsageKept, rec)
 }
 
+// retentionDays is the configured window for the daily trend.
+//
+// Read on the way out rather than applied on the way in: trimming at write time
+// would also drop buckets a caller had just seeded by hand (tests do this), and
+// it ties the stored series to whatever the setting happened to be at that
+// moment. Trimming when the panel asks for the series keeps the stored data
+// intact and makes a change to log_retention_days take effect immediately, which
+// is what an operator expects when they change it.
+func (l *callLog) retentionDays() int {
+	if state == nil || state.settings == nil {
+		return 0
+	}
+	return state.settings.get().LogRetentionDays
+}
+
 // foldBucket adds one record to the bucket for key, appending a new bucket when the key
 // changes and trimming the series to keep.
 func foldBucket(series []usageBucket, key string, keep int, rec callRecord) []usageBucket {
@@ -157,11 +175,20 @@ func (l *callLog) addNotice(rec callRecord) {
 }
 
 // dailyUsage returns a copy of the per-day trend, oldest first.
+//
+// The configured retention window is applied here, on the way out. Read-time
+// trimming keeps the stored series intact and lets a change to
+// log_retention_days take effect on the next refresh, which is what an operator
+// expects when they edit the setting.
 func (l *callLog) dailyUsage() []usageBucket {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	out := make([]usageBucket, len(l.daily))
 	copy(out, l.daily)
+	l.mu.Unlock()
+
+	if days := l.retentionDays(); days > 0 {
+		out = pruneBucketsByAge(out, days, nowPanel())
+	}
 	return out
 }
 
@@ -179,6 +206,24 @@ func newCallLog(max int) *callLog {
 		max = 100
 	}
 	return &callLog{max: max}
+}
+
+// attachUsagePersistence wires the counters to the on-disk snapshot and restores
+// the previous run's figures.
+//
+// Called once during registration (not in the package-level literal) because the
+// store and the log are created in the same initialiser: attaching there would
+// depend on field initialisation order. Restoring here happens before any request
+// is served, so the counters are already correct when the first call lands.
+func attachUsagePersistence() {
+	if state == nil || state.log == nil || state.usage == nil {
+		return
+	}
+	state.log.store = state.usage
+	retention := state.settings.get().LogRetentionDays
+	if doc, okLoad := state.usage.load(); okLoad {
+		state.log.restoreFromDisk(doc, retention, time.Now())
+	}
 }
 
 // add ports V1.o.r()'s accounting block: append newest-first, prune the tail,
@@ -228,6 +273,13 @@ func (l *callLog) add(rec callRecord) {
 	l.todayCalls++
 
 	l.rollDaily(rec)
+
+	// Persist the counters once the in-memory figures are consistent. Debounced
+	// inside the store, so a burst of calls costs one write.
+	store := l.store
+	if store != nil {
+		store.scheduleSave(l.snapshotForDisk)
+	}
 }
 
 func (l *callLog) recent(limit int) []callRecord {
@@ -293,6 +345,7 @@ type globalState struct {
 	settings   *settingsStore
 	pool       *credentialPool
 	log        *callLog
+	usage      *usageStore
 	checkin    *checkinState
 	quota      *quotaState
 	accounts   *accountStore
@@ -305,6 +358,7 @@ var state = &globalState{
 	settings:   newSettingsStore(),
 	pool:       newCredentialPool(),
 	log:        newCallLog(100),
+	usage:      newUsageStore(),
 	checkin:    newCheckinState(),
 	quota:      newQuotaState(),
 	accounts:   newAccountStore(),
@@ -317,6 +371,13 @@ func shutdownPlugin() {
 	stopTaskScheduler()
 	stopCheckinScheduler()
 	stopQuotaScheduler()
+
+	// Flush the counters before the process goes away. The debounced writer fires
+	// a few seconds after the last call, so a shutdown straight after traffic
+	// would otherwise lose exactly the most recent figures.
+	if state != nil && state.usage != nil && state.log != nil {
+		state.usage.saveNow(state.log.snapshotForDisk)
+	}
 }
 
 // modelCallsOnly returns the most recent calls, newest first.
@@ -421,7 +482,6 @@ func (l *callLog) clearNotices() int {
 // the records still on screen.
 func (l *callLog) clearCalls() int {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 
 	n := len(l.recs)
 	l.recs = nil
@@ -433,5 +493,59 @@ func (l *callLog) clearCalls() int {
 	l.todayDate = ""
 	l.hourly = nil
 	l.daily = nil
+	store := l.store
+	l.mu.Unlock()
+
+	// Delete the file rather than writing zeros over it. A clear has to survive a
+	// restart, and zeroed files left behind would both fail that and pile up in the
+	// state directory.
+	if store != nil {
+		store.delete()
+	}
 	return n
+}
+
+// snapshotForDisk copies the counters into the persisted shape.
+//
+// Taken under the lock so the file never records a half-applied update.
+func (l *callLog) snapshotForDisk() persistedUsage {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return persistedUsage{
+		TotalCalls:  l.totalCalls,
+		TotalFailed: l.totalFailed,
+		TotalPrompt: l.totalPrompt,
+		TotalCompl:  l.totalCompl,
+		TodayCalls:  l.todayCalls,
+		TodayDate:   l.todayDate,
+		Daily:       append([]usageBucket(nil), l.daily...),
+		Hourly:      append([]usageBucket(nil), l.hourly...),
+	}
+}
+
+// restoreFromDisk seeds the counters from a previous run.
+//
+// Called once at startup, before any request is served, so it does not race with
+// add(). Retention is re-applied here: the file may predate a change to
+// log_retention_days, and trusting it as-is is how a shorter window silently keeps
+// showing a longer history.
+func (l *callLog) restoreFromDisk(doc persistedUsage, retentionDays int, now time.Time) {
+	if doc.Version != usageFileVersion {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.totalCalls = doc.TotalCalls
+	l.totalFailed = doc.TotalFailed
+	l.totalPrompt = doc.TotalPrompt
+	l.totalCompl = doc.TotalCompl
+	l.todayCalls = doc.TodayCalls
+	l.todayDate = doc.TodayDate
+	l.daily = pruneBucketsByAge(trimBuckets(doc.Daily, dailyUsageKept), retentionDays, now)
+	l.hourly = pruneBucketsByAge(trimBuckets(doc.Hourly, hourlyUsageKept), retentionDays, now)
+
+	// The saved "today" counter is only meaningful on the same calendar day.
+	if l.todayDate != now.Format("2006-01-02") {
+		l.todayCalls = 0
+	}
 }

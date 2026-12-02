@@ -1501,21 +1501,24 @@ func TestPanelTimesUseBeijingTime(t *testing.T) {
 	}
 
 	// 一个落在 UTC 与北京时间不同日的时刻，必须归到北京时间那一天。
-	// 2026-03-10 23:00 UTC 就是 03-11 07:00 北京。
-	utcLate := time.Date(2026, 3, 10, 23, 0, 0, 0, time.UTC)
-	if got := utcLate.In(panelLocation).Format("2006-01-02"); got != "2026-03-11" {
-		t.Errorf("UTC 23:00 在北京时间应属 03-11，得到 %s", got)
+	// 用相对今天的时刻：dailyUsage 会按 log_retention_days 裁剪，写死的旧日期会被丢弃。
+	// 取北京时间今天 07:00，其 UTC 时刻必然是前一天 23:00，恰好跨日。
+	todayPanel := nowPanel().In(panelLocation)
+	utcLate := time.Date(todayPanel.Year(), todayPanel.Month(), todayPanel.Day(), 7, 0, 0, 0, panelLocation).UTC()
+	wantDay := todayPanel.Format("2006-01-02")
+	if got := utcLate.In(panelLocation).Format("2006-01-02"); got != wantDay {
+		t.Errorf("UTC 时刻在北京时间应属 %s，得到 %s", wantDay, got)
 	}
 
 	// 桶按面板时区归档。
 	log := newCallLog(10)
 	log.add(callRecord{ProviderID: "p", Model: "m", StartedAt: utcLate, PromptTokens: 1, CompletionTokens: 1})
 	daily := log.dailyUsage()
-	if len(daily) != 1 || daily[0].Date != "2026-03-11" {
+	if len(daily) != 1 || daily[0].Date != wantDay {
 		t.Errorf("日桶没有按北京时间归档：%+v", daily)
 	}
 	hourly := log.hourlyUsage()
-	if len(hourly) != 1 || hourly[0].Date != "2026-03-11 07" {
+	if len(hourly) != 1 || hourly[0].Date != wantDay+" 07" {
 		t.Errorf("小时桶没有按北京时间归档：%+v", hourly)
 	}
 }

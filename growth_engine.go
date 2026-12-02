@@ -223,12 +223,18 @@ func (r *growthRunner) run(ctx context.Context, creds *workBuddyCredentials, lab
 		result.Earned += travel.Credit
 	}
 
-	// Stage 4: refresh the balance so the panel reports the post-run figure.
+	// Stage 4: refresh the balance so the panel reports the current figure.
+	//
+	// Only the remaining balance is surfaced. The per-task reward figures below
+	// are what the upstream *claims* to have granted, which is not the same as
+	// what actually landed — summing them produced a number that drifted from the
+	// real balance (a claim returning no credit still counted as success). The
+	// authoritative figure is the balance itself, so that is what the panel shows.
 	if quota, errQuota := r.client.fetchQuota(ctx, creds); errQuota == nil {
 		result.Credits = quota.Credits
-		logger.add("info", "🎉 全部完成！本次累计新增到账 +%d 积分，当前总剩余 %d 积分", result.Earned, result.Credits)
+		logger.add("info", "🎉 全部完成！当前剩余 %d 积分", result.Credits)
 	} else {
-		logger.add("info", "🎉 全部完成！本次累计新增到账 +%d 积分", result.Earned)
+		logger.add("info", "🎉 全部完成！（余额查询失败，无法显示当前剩余积分）")
 	}
 
 	// Surface any request-level failure, even on an otherwise healthy run: a

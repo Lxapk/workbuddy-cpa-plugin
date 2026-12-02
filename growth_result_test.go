@@ -54,7 +54,7 @@ func TestGrowthResultEscapesEntries(t *testing.T) {
 	if !strings.Contains(script, `esc(entries.length)`) {
 		t.Error("分组计数未经 esc 转义")
 	}
-	if !strings.Contains(script, `esc(accountCount)`) || !strings.Contains(script, `esc(earned)`) {
+	if !strings.Contains(script, `esc(accountCount)`) || !strings.Contains(script, `esc(remaining)`) {
 		t.Error("标题里的数值未经 esc 转义")
 	}
 	// 组名是代码里的字面量，同样要过一层——它虽然是常量，但保持一致的写法能

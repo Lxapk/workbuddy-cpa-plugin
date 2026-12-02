@@ -26,7 +26,7 @@ const (
 	// lower-case because it has to be; this is the name that appears in prose, so it
 	// carries the product's capitalisation.
 	pluginDisplayName = "WorkBuddy"
-	pluginVersion     = "0.1.9"
+	pluginVersion     = "0.1.10"
 	pluginAuthor      = "BlackHawk"
 	pluginRepo        = "https://github.com/router-for-me/CLIProxyAPI"
 )
@@ -144,6 +144,10 @@ func handleMethod(method string, request []byte) ([]byte, error) {
 		if errDecode := state.settings.decodeLifecycleConfig(req.ConfigYAML); errDecode != nil {
 			return nil, errDecode
 		}
+		// Restore the persisted counters and arm the debounced writer. Done after
+		// the config is decoded so log_retention_days is known, and before any
+		// request is served so the first call already sees the restored totals.
+		attachUsagePersistence()
 		// Bring up the background schedulers so the configured cadences are
 		// honoured for the lifetime of this plugin instance.
 		if state.settings.get().Checkin.Enabled {

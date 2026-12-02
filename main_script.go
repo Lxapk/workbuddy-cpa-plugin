@@ -448,7 +448,7 @@ function updateEffectLine(segId, value) {
   // one-line summary; the entries themselves live behind a <details> and are
   // closed by default. Failures open by themselves only when there are few enough
   // to read at a glance — when there are many, the summary is the useful part.
-  function renderGrowthResult(lines, earned, accountCount) {
+  function renderGrowthResult(lines, remaining, accountCount) {
     var groups = { ok: [], skip: [], error: [], warn: [], info: [] };
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i] || {};
@@ -459,7 +459,7 @@ function updateEffectLine(segId, value) {
 
     var parts = [];
     parts.push('<div class="card"><h2>成长任务结果 <span class="hint">' +
-      esc(accountCount) + ' 个账号 · 累计 +' + esc(earned) + ' 积分</span></h2>');
+      esc(accountCount) + ' 个账号 · 当前剩余 ' + esc(remaining) + ' 积分</span></h2>');
 
     // Summary strip: the numbers an operator actually wants.
     parts.push('<div class="grid stats">' + [
@@ -755,11 +755,12 @@ function updateEffectLine(segId, value) {
         return;
       }
       var lines = payload.logs || [];
-      var earned = payload.earned_credit || 0;
-      msgSet('taskMsg', '完成：' + (payload.accounts_count || 0) + ' 个账号，累计 +' + earned + ' 积分', 'ok');
+      // Show the balance, not a sum of claim values: only the balance is authoritative.
+      var remaining = (payload.remaining_credit !== undefined ? payload.remaining_credit : payload.earned_credit) || 0;
+      msgSet('taskMsg', '完成：' + (payload.accounts_count || 0) + ' 个账号，当前剩余 ' + remaining + ' 积分', 'ok');
       var box = document.getElementById('taskResult');
       if (box) {
-        box.innerHTML = renderGrowthResult(lines, earned, payload.accounts_count || 0);
+        box.innerHTML = renderGrowthResult(lines, remaining, payload.accounts_count || 0);
       }
       // No reload here. The result is rendered in place, and reloading would wipe it
       // a moment later — which is exactly what "the detail flashes by" meant. The

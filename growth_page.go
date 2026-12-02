@@ -182,7 +182,8 @@ func handleGrowthRunRequest(req pluginapi.ManagementRequest) managementResponse 
 	trigger := firstNonEmpty(strings.TrimSpace(body.Trigger), "manual")
 	all := make([]growthRunResult, 0, len(targets))
 	var lines []growthRunLog
-	totalEarned := 0
+	totalCredits := int64(0)
+	lastCredits := int64(0)
 
 	for i, account := range targets {
 		uid := accountUID(account)
@@ -198,7 +199,14 @@ func handleGrowthRunRequest(req pluginapi.ManagementRequest) managementResponse 
 
 		result.Trigger = trigger
 		state.growth.record(uid, result)
-		totalEarned += result.Earned
+		// Report the balance, not a sum of per-task claim values. See the note in
+		// growth_engine.go: the claims are what the upstream says it granted, and
+		// they drift from what actually landed.
+		totalCredits += result.Credits
+		if i == len(targets)-1 {
+			// The last account's balance is the pool's current standing.
+			lastCredits = result.Credits
+		}
 		all = append(all, result)
 		lines = append(lines, result.Logs...)
 
@@ -211,18 +219,23 @@ func handleGrowthRunRequest(req pluginapi.ManagementRequest) managementResponse 
 
 	lines = append(lines, growthRunLog{
 		Level:   "ok",
-		Message: "====== 全部 " + itoa(len(targets)) + " 个账号执行完毕，累计新增积分 +" + itoa(totalEarned) + " ======",
+		Message: "====== 全部 " + itoa(len(targets)) + " 个账号执行完毕，当前剩余 " + itoa(int(lastCredits)) + " 积分 ======",
 	})
 
 	return managementResponse{
 		StatusCode: http.StatusOK,
 		Headers:    jsonResponseHeaders(),
 		Body: mustJSON(map[string]any{
-			"ok":             true,
-			"earned_credit":  totalEarned,
-			"accounts_count": len(targets),
-			"runs":           all,
-			"logs":           lines,
+			"ok": true,
+			// remaining_credit is the account's balance after the run.
+			// earned_credit is kept for older panels but now carries the same
+			// balance figure rather than a sum of claim values.
+			"remaining_credit": lastCredits,
+			"earned_credit":    lastCredits,
+			"total_credits":    totalCredits,
+			"accounts_count":   len(targets),
+			"runs":             all,
+			"logs":             lines,
 		}),
 	}
 }
