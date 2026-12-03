@@ -26,4 +26,10 @@ echo "== 构建 smoke =="
 go build -o "$DIST/smoke" ./smoke
 
 echo "== 运行 smoke =="
-./"$DIST/smoke" "$DIST/workbuddy.so"
+# Isolate the plugin's state directory. The counters are persisted now, so a run
+# left behind by an earlier manual test (or a previous smoke run) is loaded at
+# register time and the "exactly one call" assertions below see the leftovers
+# instead of a clean slate. Pointing HOME at the throwaway dist directory keeps
+# each run hermetic.
+mkdir -p "$DIST/home"
+HOME="$(pwd)/$DIST/home" ./"$DIST/smoke" "$DIST/workbuddy.so"

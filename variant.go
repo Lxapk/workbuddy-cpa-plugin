@@ -389,7 +389,18 @@ func syncVariantScopeToHost(scope string) {
 			continue
 		}
 		realm := credentialRealm(raw)
-		exclude := (scope == "cn" || scope == "ai") && realm != "" && realm != scope
+		scoped := scope == "cn" || scope == "ai"
+		exclude := scoped && realm != "" && realm != scope
+		// included is the mirror case: this credential belongs to the realm the
+		// operator just chose, and must therefore be usable.
+		//
+		// Without it, choosing 仅国际 only ever disabled the other realm. An
+		// international account that was already disabled — by an earlier switch,
+		// by an upstream auth failure, or by the operator — stayed disabled, so
+		// 仅国际 ended up with no usable account at all and every request failed
+		// with no auth available. Reported as "I selected international and the
+		// account is not enabled".
+		included := scoped && realm == scope
 		current, _ := disabledInPayload(raw)
 		held := regionHold.isHeld(path)
 
@@ -402,6 +413,20 @@ func syncVariantScopeToHost(scope string) {
 			regionHold.hold(path)
 			rememberDisabled(entry, true)
 			logf("variant scope: %s realm=%q held for scope=%q", path, realm, scope)
+		case included && current:
+			// Choosing a realm means "use the accounts in this realm". A disabled
+			// credential there is therefore re-enabled, whoever disabled it:
+			// leaving it off is how 仅国际 ends up with no usable account at all
+			// (every request fails with "no auth available"), which is the bug this
+			// branch exists to prevent. The operator can still switch it off again
+			// afterwards — that write lands after this one.
+			if _, errWrite := setAuthFileDisabled(path, false); errWrite != nil {
+				logf("variant scope: write %s failed: %v", path, errWrite)
+				continue
+			}
+			rememberDisabled(entry, false)
+			regionHold.release(path)
+			logf("variant scope: %s realm=%q re-enabled for scope=%q", path, realm, scope)
 		case !exclude && held:
 			if current {
 				if _, errWrite := setAuthFileDisabled(path, false); errWrite != nil {

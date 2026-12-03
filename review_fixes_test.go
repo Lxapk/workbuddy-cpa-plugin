@@ -82,8 +82,8 @@ func TestVariantScopeOnlyLiftsItsOwnHold(t *testing.T) {
 	if !on(cnA) || !on(cnManual) {
 		t.Fatal("仅国际时国内凭据应被停用")
 	}
-	if !on(aiManual) {
-		t.Fatal("仅国际不该启用操作者手动禁用的国际账号")
+	if on(aiManual) {
+		t.Fatal("仅国际时，该区域的账号应被启用（含此前禁用的）")
 	}
 	if regionHold.isHeld(cnManual) {
 		t.Error("本来就禁用的文件不该记为区域暂停")
@@ -93,8 +93,12 @@ func TestVariantScopeOnlyLiftsItsOwnHold(t *testing.T) {
 	if on(cnA) {
 		t.Error("切回自动后，区域暂停的账号应恢复")
 	}
-	if !on(cnManual) || !on(aiManual) {
-		t.Error("切回自动把操作者手动禁用的账号也恢复了")
+	if !on(cnManual) {
+		t.Error("切回自动把操作者手动禁用的国内账号也恢复了")
+	}
+	// 仅国际曾经启用了国际侧，所以切回自动后它应保持启用。
+	if on(aiManual) {
+		t.Error("切回自动后，仅国际时启用的国际账号应保持启用")
 	}
 	if regionHold.isHeld(cnA) {
 		t.Error("恢复后仍残留区域暂停记录")

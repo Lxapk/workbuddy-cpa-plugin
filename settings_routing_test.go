@@ -2174,6 +2174,87 @@ func TestVariantScopeMirrorsDisabledToHostFiles(t *testing.T) {
 	}
 }
 
+// TestSelectingRealmEnablesItsAccounts guards the reported bug: choosing
+// "仅国际" left the international account disabled, so nothing was usable.
+//
+// The scope sync only ever disabled the *other* realm. A credential in the
+// selected realm that was already off — parked by an earlier switch, retired
+// after an auth failure, or turned off by hand — stayed off. With the domestic
+// side correctly disabled too, 仅国际 ended up with no usable account and every
+// request failed with "no auth available".
+//
+// Selecting a realm means "use the accounts in this realm", so a disabled
+// credential there is re-enabled.
+func TestSelectingRealmEnablesItsAccounts(t *testing.T) {
+	resetState()
+	// Both realms start disabled — exactly the state the operator hit.
+	entries := []map[string]any{
+		{
+			"auth_index":   "codebuddy-cn-1.json",
+			"provider":     workBuddyProviderKey,
+			"storage_json": mustStorage(t, map[string]any{"accessToken": "tok", "domain": "www.codebuddy.cn", "disabled": true}),
+		},
+		{
+			"auth_index":   "codebuddy-ai-1.json",
+			"provider":     workBuddyProviderKey,
+			"storage_json": mustStorage(t, map[string]any{"accessToken": "tok", "domain": "www.workbuddy.ai", "disabled": true}),
+		},
+	}
+	installAuthList(t, entries)
+
+	// The stub materialises the files while answering host.auth.list, so ask once
+	// before reading the resolved paths back out of the slice.
+	if _, errList := callHost("host.auth.list", map[string]any{}); errList != nil {
+		t.Fatalf("host.auth.list: %v", errList)
+	}
+
+	pathOf := func(name string) string {
+		// installAuthList materialises each entry on disk and writes the resolved
+		// path back into the same map (entry["path"] = ...), so the slice is the
+		// authoritative source once the stub has answered.
+		for _, e := range entries {
+			if e["auth_index"] == name {
+				if p, okPath := e["path"].(string); okPath && p != "" {
+					return p
+				}
+			}
+		}
+		t.Fatalf("no resolved path for %s", name)
+		return ""
+	}
+	disabledIn := func(path string) bool {
+		raw, errRead := os.ReadFile(path)
+		if errRead != nil {
+			t.Fatalf("read %s: %v", path, errRead)
+		}
+		var doc map[string]any
+		if errUnmarshal := json.Unmarshal(raw, &doc); errUnmarshal != nil {
+			t.Fatalf("parse %s: %v", path, errUnmarshal)
+		}
+		got, _ := doc["disabled"].(bool)
+		return got
+	}
+	cnPath, aiPath := pathOf("codebuddy-cn-1.json"), pathOf("codebuddy-ai-1.json")
+
+	// 仅国际：国际被重新启用，国内保持禁用。
+	syncVariantScopeToHost("ai")
+	if disabledIn(aiPath) {
+		t.Error("仅国际时，已被禁用的国际凭据必须被重新启用（否则无可用账号）")
+	}
+	if !disabledIn(cnPath) {
+		t.Error("仅国际时，国内凭据应保持禁用")
+	}
+
+	// 仅国内：反向同理。
+	syncVariantScopeToHost("cn")
+	if disabledIn(cnPath) {
+		t.Error("仅国内时，已被禁用的国内凭据必须被重新启用")
+	}
+	if !disabledIn(aiPath) {
+		t.Error("仅国内时，国际凭据应保持禁用")
+	}
+}
+
 // 宿主侧启用的账号，插件必须跟着启用。
 //
 // disabled 归宿主所有：它是 CPA 构建候选时读的标志，也是面板开关写入的地方。只写不读的话
