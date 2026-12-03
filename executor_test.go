@@ -1000,16 +1000,22 @@ func TestModelStaticFetchesCatalogueWhenCacheEmpty(t *testing.T) {
 	}
 }
 
-// TestModelStaticEmptyWithoutCredential keeps the no-account case quiet.
-func TestModelStaticEmptyWithoutCredential(t *testing.T) {
+// TestModelStaticFallsBackWithoutCredential keeps the no-account case routable.
+//
+// An empty catalogue is not "quiet": CPA registers nothing, so every model the
+// plugin owns answers 400 unknown provider before the plugin is consulted. With
+// no credential there is nothing to query, so the built-in list is the only
+// honest answer — the account check still happens at execution time.
+func TestModelStaticFallsBackWithoutCredential(t *testing.T) {
 	resetState()
 	installAuthList(t, nil)
+	workBuddyModelCache.clear()
 
 	res := callOK(t, pluginabi.MethodModelStatic, pluginapi.StaticModelRequest{})
 	var out pluginapi.ModelResponse
 	mustDecode(t, res, &out)
-	if len(out.Models) != 0 {
-		t.Fatalf("models = %+v, want none", out.Models)
+	if len(out.Models) == 0 {
+		t.Fatal("无凭据时不应返回空目录：会让 CPA 报 unknown provider")
 	}
 }
 

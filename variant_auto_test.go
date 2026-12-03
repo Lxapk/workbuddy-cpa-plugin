@@ -2167,6 +2167,60 @@ func TestModelRegisterAndStaticAgree(t *testing.T) {
 	}
 }
 
+// TestModelStaticNeverPublishesAnEmptyCatalogue guards a defect that made every
+// model unroutable with no local symptom.
+//
+// CPA builds its routing table from the names the plugin advertises. When the
+// live catalogue fetch failed — every credential expired, unreachable, or
+// throttled at startup — model.static answered with an empty list, so nothing
+// was registered and the host rejected each request before calling the plugin:
+//
+//	400 unknown provider for model deepseek-v4.1-flash   (~38ms)
+//
+// From the panel it looked like the model did not exist, not like a catalogue
+// problem. The built-in list must therefore be reported whenever a live fetch
+// yields nothing.
+func TestModelStaticNeverPublishesAnEmptyCatalogue(t *testing.T) {
+	resetState()
+	workBuddyModelCache.clear()
+
+	res, errCall := handleMethod(pluginabi.MethodModelStatic, []byte(`{}`))
+	if errCall != nil {
+		t.Fatalf("model.static: %v", errCall)
+	}
+
+	var out struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			Provider string `json:"Provider"`
+			Models   []struct {
+				ID string `json:"ID"`
+			} `json:"Models"`
+		} `json:"result"`
+	}
+	if errUnmarshal := json.Unmarshal(res, &out); errUnmarshal != nil {
+		t.Fatalf("unmarshal: %v", errUnmarshal)
+	}
+	if !out.OK {
+		t.Fatal("model.static returned ok=false")
+	}
+	if len(out.Result.Models) == 0 {
+		t.Fatal("模型目录为空：CPA 会因 GetProviderName 返回空而报 unknown provider")
+	}
+
+	// The model from the reported failure must be routable.
+	found := false
+	for _, m := range out.Result.Models {
+		if strings.EqualFold(m.ID, "deepseek-v4.1-flash") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("published catalogue lacks deepseek-v4.1-flash: %+v", out.Result.Models)
+	}
+}
+
 // TestDefaultProviderIsThisPlugin is the guard for a real defect: the default
 // came from the source app ("trae", a different gateway's provider), so turning
 // on enforce_default_provider rejected every codebuddy/... request with

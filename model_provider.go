@@ -93,12 +93,27 @@ func (c *modelCache) snapshot() []workBuddyModel {
 	return out
 }
 
-// modelStatic answers model.static.
+// modelStatic answers model.static (and model.register, which shares it).
 //
 // WorkBuddy cannot enumerate models unauthenticated, so the catalogue is built
 // from the first usable credential. Reading only the cache would leave the list
 // empty until something else triggered a fetch, which is why this falls back to
 // a live query.
+//
+// A failed live query must not yield an empty list. CPA turns the advertised
+// names into its routing table, and a model absent from that table is rejected
+// before the plugin is ever called:
+//
+//	400 unknown provider for model deepseek-v4.1-flash
+//
+// in ~38ms, with nothing in the log to suggest the catalogue was the problem.
+// That is what happens when every credential is expired, unreachable, or
+// throttled right at startup: the fetch returns nothing, nothing is published,
+// and every model the plugin owns becomes unroutable until the next successful
+// fetch. Reporting the built-in list keeps the plugin routable; the live
+// catalogue still wins whenever it arrives, and modelForAuth re-checks per
+// credential so a model the account cannot actually serve is still refused at
+// execution time with a real upstream reason.
 func modelStatic(request []byte) ([]byte, error) {
 	var req pluginapi.StaticModelRequest
 	if len(request) > 0 {
@@ -111,6 +126,10 @@ func modelStatic(request []byte) ([]byte, error) {
 	models := workBuddyModelCache.snapshot()
 	if len(models) == 0 {
 		models = fetchCatalogueFromAnyCredential()
+	}
+	// Never publish an empty catalogue: see the note above.
+	if len(models) == 0 {
+		models = fallbackModelsCopy()
 	}
 
 	return okEnvelope(pluginapi.ModelResponse{
