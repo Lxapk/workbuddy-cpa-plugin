@@ -110,6 +110,20 @@ jobs:
             release/*.zip
             release/checksums.txt
             registry.json
+          # Body 放在最上方，自动生成的更新日志接在下面。
+          # 这条说明必须在用户升级前就看见，不能埋在更新日志后面。
+          body: |
+            > **关于登录凭据文件名的变更**
+            >
+            > 此版本起，**新登录**的账号，其凭据文件按登录方式命名：
+            > `codebuddy-<手机号>.json`（国内）/ `codebuddy-<邮箱>.json`（国际）。
+            >
+            > **仅影响新登录。** 已经登录过的账号仍沿用旧的
+            > `codebuddy-<uid>.json`；插件没有删除 CPA 凭据文件的能力，无法自动清理。
+            >
+            > **建议所有旧账号重新登录一次**，让文件名统一。重登后旧文件会残留在
+            > auths 目录里，需你手动删除，否则 CPA 会把同一个账号当成两份凭据加载，
+            > 可能造成重复调用与额度统计混乱。
           generate_release_notes: true
 
       # self-check — warn-only, never block the release

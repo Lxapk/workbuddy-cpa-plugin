@@ -124,3 +124,67 @@ func looksLikeEmail(value string) bool {
 	at := strings.LastIndex(value, "@")
 	return at > 0 && at < len(value)-1 && strings.Contains(value[at+1:], ".")
 }
+
+// accountFileIdent returns the unmasked sign-in identifier used to name the
+// credential file: the phone number for the domestic realm, the email address for
+// the international one.
+//
+// Unmasked on purpose, unlike accountContact. This value is a filename, not
+// something rendered on screen — masking it would leave every account with the
+// same `17******56` shape and defeat the point of naming the file after the
+// account. The panel still only ever shows the masked form.
+//
+// Empty when the token carries neither, in which case the caller keeps the uid
+// naming: a readable-but-wrong name is worse than an opaque one that is at least
+// unique.
+func accountFileIdent(creds *workBuddyCredentials) string {
+	if creds == nil {
+		return ""
+	}
+	phone := strings.TrimSpace(jwtClaim(creds.AccessToken, "phone_number", "phoneNumber", "mobile"))
+	email := strings.TrimSpace(jwtClaim(creds.AccessToken, "email"))
+	login := strings.TrimSpace(jwtClaim(creds.AccessToken, "preferred_username"))
+
+	if variantForCredentials(creds) == variantAi {
+		if looksLikeEmail(email) {
+			return email
+		}
+		if looksLikeEmail(login) {
+			return login
+		}
+		return phone
+	}
+	if isDigits(phone) {
+		return phone
+	}
+	// The domestic realm puts the phone number in preferred_username rather than in
+	// a phone claim — verified against a live token: phone_number is absent and
+	// preferred_username carries the number. Without this the file fell back to the
+	// uid for every domestic account.
+	if isDigits(login) {
+		return strings.TrimPrefix(login, "+")
+	}
+	// Some domestic tenants sign in with an address rather than a number.
+	if looksLikeEmail(login) {
+		return login
+	}
+	if looksLikeEmail(email) {
+		return email
+	}
+	return ""
+}
+
+// isDigits reports whether s is a plain decimal run, optionally prefixed with "+".
+// Used to tell a phone number apart from a stray claim that happens to be present.
+func isDigits(s string) bool {
+	trimmed := strings.TrimPrefix(strings.TrimSpace(s), "+")
+	if trimmed == "" {
+		return false
+	}
+	for _, r := range trimmed {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}

@@ -169,15 +169,36 @@ func jwtNumericClaim(token, key string) int64 {
 	return pickInt64(claims, key)
 }
 
+// authFileNameIdent picks the string used to name the credential file: the
+// sign-in phone number or email when the token carries one, otherwise the uid.
+//
+// Naming the file after the account rather than a uuid is purely a readability
+// win for whoever opens the auths directory. It deliberately does not change the
+// credential's ID — see the note on workBuddyAuthData — and it only affects files
+// written from now on, because the plugin has no way to delete the old ones.
+func authFileNameIdent(creds *workBuddyCredentials, uid string) string {
+	if ident := accountFileIdent(creds); ident != "" {
+		return ident
+	}
+	return uid
+}
+
 // workBuddyAuthData converts credentials into CPA's AuthData record.
 func workBuddyAuthData(creds *workBuddyCredentials) pluginapi.AuthData {
 	authID := creds.authID()
 	storage := creds.storageJSON()
 
 	auth := pluginapi.AuthData{
-		Provider:    workBuddyProviderKey,
-		ID:          authID,
-		FileName:    workBuddyProviderKey + "-" + sanitizeID(authID) + ".json",
+		Provider: workBuddyProviderKey,
+		// ID stays the uid. It is the logical key: the model cache, the check-in
+		// mapping and every host reference are built on it, so it must not move when
+		// the naming scheme changes.
+		ID: authID,
+		// FileName is what the operator sees in the auths directory, so it carries
+		// the sign-in identity (phone / email) instead of an opaque uuid. Only
+		// affects newly written files — the uid this credential had before stays as
+		// it was, and re-logging in is what migrates it.
+		FileName:    workBuddyProviderKey + "-" + sanitizeID(authFileNameIdent(creds, authID)) + ".json",
 		Label:       creds.label(),
 		StorageJSON: storage,
 		Metadata: map[string]any{

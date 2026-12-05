@@ -127,3 +127,84 @@ func TestAccountIdentityEmptyToken(t *testing.T) {
 		t.Errorf("nil creds contact = %q", got)
 	}
 }
+
+// 文件名用未脱敏的登录标识：手机号 / 邮箱。
+//
+// 脱敏在这里反而是错的：文件名是为了让人一眼认出是哪个账号，
+// 而两个账号脱敏后可能都是 17******56 这种同形串。面板上仍然只显示脱敏形式。
+func TestAuthFileNameUsesSignInIdentity(t *testing.T) {
+	cases := []struct {
+		name   string
+		domain string
+		claims map[string]any
+		want   string
+	}{
+		{
+			name:   "国内用手机号",
+			domain: "www.codebuddy.cn",
+			claims: map[string]any{"phone_number": "17612345678", "nickname": "Black Hawk"},
+			want:   "17612345678",
+		},
+		{
+			name:   "国际用邮箱",
+			domain: "www.workbuddy.ai",
+			claims: map[string]any{"email": "yuanqjiu@gmail.com", "name": "qingjiu yuan"},
+			want:   "yuanqjiu@gmail.com",
+		},
+		{
+			name:   "国际无 email 时用 preferred_username",
+			domain: "www.workbuddy.ai",
+			claims: map[string]any{"preferred_username": "a@b.com"},
+			want:   "a@b.com",
+		},
+		{
+			name:   "国内带 +86 前缀",
+			domain: "www.codebuddy.cn",
+			claims: map[string]any{"phone_number": "+8617612345678"},
+			want:   "+8617612345678",
+		},
+	}
+	for _, c := range cases {
+		creds := &workBuddyCredentials{UID: "uid-1", Domain: c.domain, AccessToken: jwtFor(t, c.claims)}
+		if got := authFileNameIdent(creds, creds.UID); got != c.want {
+			t.Errorf("[%s] 文件名标识 = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// 取不到手机号/邮箱时退回 uid，不能生成空名或同一堆同名文件。
+func TestAuthFileNameFallsBackToUID(t *testing.T) {
+	creds := &workBuddyCredentials{
+		UID:         "3b3efc50-e9c6-4b65-851e-9353de7478db",
+		Domain:      "www.codebuddy.cn",
+		AccessToken: jwtFor(t, map[string]any{"sub": "x"}),
+	}
+	if got := authFileNameIdent(creds, creds.UID); got != creds.UID {
+		t.Errorf("回退标识 = %q, want uid %q", got, creds.UID)
+	}
+	if got := authFileNameIdent(nil, "u-9"); got != "u-9" {
+		t.Errorf("nil creds 应回退 uid，got %q", got)
+	}
+}
+
+// 文件名变更不得影响凭据 ID：模型缓存、签到映射都建在 ID 上。
+func TestAuthFileNameDoesNotChangeCredentialID(t *testing.T) {
+	creds := &workBuddyCredentials{
+		UID:         "uid-abc",
+		Domain:      "www.codebuddy.cn",
+		AccessToken: jwtFor(t, map[string]any{"phone_number": "17612345678"}),
+	}
+	auth := workBuddyAuthData(creds)
+	if auth.ID != "uid-abc" {
+		t.Errorf("AuthData.ID = %q, want uid-abc（ID 必须保持稳定）", auth.ID)
+	}
+	if !strings.Contains(auth.FileName, "17612345678") {
+		t.Errorf("FileName = %q，应包含手机号", auth.FileName)
+	}
+	if !strings.HasSuffix(auth.FileName, ".json") {
+		t.Errorf("FileName = %q，必须以 .json 结尾", auth.FileName)
+	}
+	if strings.ContainsAny(auth.FileName, " \\/:*?\"<>|") {
+		t.Errorf("FileName = %q 含非法字符", auth.FileName)
+	}
+}
