@@ -465,7 +465,14 @@ func sanitizeID(id string) string {
 		case r >= 'a' && r <= 'z',
 			r >= 'A' && r <= 'Z',
 			r >= '0' && r <= '9',
-			r == '-', r == '_', r == '.':
+			r == '-', r == '_', r == '.',
+			// '@' is kept so an email-named credential stays readable
+			// (codebuddy-you@example.com.json). It is a legal filename character
+			// on every platform this runs on, and rewriting it to '_' collapsed the
+			// whole point of naming the file after the account.
+			r == '@',
+			// '+' likewise appears in E.164 phone numbers (+8613...).
+			r == '+':
 			b.WriteRune(r)
 		default:
 			b.WriteByte('_')

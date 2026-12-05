@@ -208,3 +208,22 @@ func TestAuthFileNameDoesNotChangeCredentialID(t *testing.T) {
 		t.Errorf("FileName = %q 含非法字符", auth.FileName)
 	}
 }
+
+// 邮箱里的 @ 必须保留在文件名里，不能被清洗成 _。
+//
+// 清洗规则把 @ 换成了 _，结果国际账号的文件名是 codebuddy-yuanqjiu_gmail.com.json,
+// 邮箱读不出来，按登录方式命名的意义就丢了。@ 和 + 在各平台都是合法文件名字符。
+func TestSanitizeIDKeepsEmailReadable(t *testing.T) {
+	cases := map[string]string{
+		"yuanqjiu@gmail.com": "yuanqjiu@gmail.com",
+		"+8617612345678":     "+8617612345678",
+		"17612345678":        "17612345678",
+		"a b/c":              "a_b_c",
+		"uid-abc_1.2":        "uid-abc_1.2",
+	}
+	for in, want := range cases {
+		if got := sanitizeID(in); got != want {
+			t.Errorf("sanitizeID(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -17,15 +17,21 @@ import (
 // taskRow is one account's task state, assembled once and used by both the rendering
 // and the filtering.
 type taskRow struct {
-	Label    string
-	UID      string
-	Variant  string
-	Enabled  bool
-	Running  bool
-	Queued   bool
-	Inflight int
-	LastTask string
-	LastRun  string
+	Label   string
+	UID     string
+	Variant string
+	// DisplayName and Contact mirror the account table: the account's own name on
+	// the primary line, the masked sign-in identifier on the secondary one. Without
+	// them this table fell back to the uid, so the same account read as a name on
+	// one page and as a uuid on the other.
+	DisplayName string
+	Contact     string
+	Enabled     bool
+	Running     bool
+	Queued      bool
+	Inflight    int
+	LastTask    string
+	LastRun     string
 	// Growth reports whether this account is in scope for the growth tasks. An
 	// international account is not — the growth centre is a China-mainland feature —
 	// so offering it an "expand tasks" button only produces a failure.
@@ -52,10 +58,12 @@ func collectTaskRows(accounts []workBuddyAccount) []taskRow {
 	for _, a := range accounts {
 		uid := firstNonEmpty(a.UID, a.AuthIndex)
 		row := taskRow{
-			Label:   firstNonEmpty(a.Label, a.UID, a.AuthIndex),
-			UID:     uid,
-			Variant: a.Variant,
-			LastRun: taskLastRunTime(uid),
+			Label:       firstNonEmpty(a.Label, a.DisplayName, a.UID, a.AuthIndex),
+			DisplayName: a.DisplayName,
+			Contact:     a.Contact,
+			UID:         uid,
+			Variant:     a.Variant,
+			LastRun:     taskLastRunTime(uid),
 			// The same predicate the growth runner uses to decide who it will serve,
 			// so the button and the endpoint agree about who is eligible.
 			Growth: growthEligibleVariant(a.Variant),
@@ -167,18 +175,22 @@ func renderTaskAccountRow(row taskRow) string {
 	b.WriteString(`<tr data-task-row="1" data-uid="` + html.EscapeString(row.UID) + `" data-enabled="` +
 		map[bool]string{true: "1", false: "0"}[row.Enabled] + `">`)
 
-	// Account: the name only. The realm is the next column, as on the accounts page.
 	// Account: rendered exactly as the accounts page renders it — the name on the first
-	// line, the credential id beneath it in small mono type. Two tables naming the same
-	// accounts should name them the same way; this one used to print the whole label on
-	// one line, so the same credential looked different depending on which tab you were
-	// looking at.
+	// line, the masked sign-in contact beneath it. Two tables naming the same accounts
+	// should name them the same way; this one used to fall back to the uid.
 	b.WriteString(`<td class="` + rowClass + `" data-label="账号">`)
 	displayName, identifier := splitAccountLabel(row.Label, row.UID)
+	if row.DisplayName != "" {
+		displayName = row.DisplayName
+	}
+	secondary := row.Contact
+	if secondary == "" {
+		secondary = identifier
+	}
 	b.WriteString(`<div class="acct-name"><strong>` + html.EscapeString(displayName) + `</strong>`)
-	if identifier != "" {
-		b.WriteString(`<span class="uid mono" title="` + html.EscapeString(identifier) + `">` +
-			html.EscapeString(identifier) + `</span>`)
+	if secondary != "" {
+		b.WriteString(`<span class="uid mono" title="` + html.EscapeString(secondary) + `">` +
+			html.EscapeString(secondary) + `</span>`)
 	}
 	b.WriteString(`</div>`)
 	b.WriteString(`</td>`)
