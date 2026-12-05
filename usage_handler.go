@@ -56,13 +56,15 @@ func handleUsage(request []byte) ([]byte, error) {
 		return okEnvelope(map[string]any{})
 	}
 
-	uid := strings.TrimSpace(rec.AuthID)
-	if uid == "" {
-		uid = strings.TrimSpace(rec.AuthIndex)
-	}
-	if rec.AuthIndex != "" {
-		uid = rec.AuthIndex
-	}
+	// Resolve the credential to the uid the account table shows.
+	//
+	// CPA reports a runtime auth index in AuthIndex ("dd31101e56ffca3d"), which is
+	// not the uid the panel lists. Using it verbatim put that opaque index in the
+	// call log's account column — and because the pool keys lanes on this value,
+	// it also split one account into two lanes. AuthID is the credential id;
+	// canonicalUID maps either spelling onto the account's own uid.
+	uid := firstNonEmpty(strings.TrimSpace(rec.AuthID), strings.TrimSpace(rec.AuthIndex))
+	uid = canonicalUID(uid)
 
 	if provider != "" && uid != "" {
 		if rec.Failed {

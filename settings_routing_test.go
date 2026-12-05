@@ -1889,8 +1889,10 @@ func TestCallRecordsShowStreamKind(t *testing.T) {
 		{Model: "glm-5.3-flash", StatusCode: 200, Stream: false},
 	})
 
-	if strings.Contains(page, ">账号<") {
-		t.Error("表头仍写着账号")
+	// 账号列回来了：记录现在带 uid，能解析成与账号页一致的身份，
+	// 所以这一列不再是被删掉的那个“对不上”的列。
+	if !strings.Contains(page, ">账号<") {
+		t.Error("表头缺少账号列")
 	}
 	if !strings.Contains(page, ">类型<") {
 		t.Error("表头没有类型列")
@@ -1902,11 +1904,9 @@ func TestCallRecordsShowStreamKind(t *testing.T) {
 	if got := strings.Count(page, `data-label="类型"`); got != 2 {
 		t.Errorf("每行都应有类型格，实际 %d 个", got)
 	}
-	// 不再出现账号相关的标识。
-	for _, gone := range []string{"data-label=\"账号\"", "WorkBuddy cb56d65f"} {
-		if strings.Contains(page, gone) {
-			t.Errorf("表中仍出现 %q", gone)
-		}
+	// 旧记录没有 uid 时也不得渲染空单元格。
+	if strings.Contains(page, `data-label="账号"></td>`) {
+		t.Error("账号列为空，应回退为可辨识文本")
 	}
 
 	if streamLabel(true) != "流式" || streamLabel(false) != "非流式" {
@@ -1927,7 +1927,7 @@ func TestCallTableHeaderMatchesRows(t *testing.T) {
 	})
 
 	head := page[strings.Index(page, "<thead>"):strings.Index(page, "</thead>")]
-	want := []string{"时间", "类型", "模型", "状态", "Tokens", "结果"}
+	want := []string{"时间", "账号", "类型", "模型", "状态", "Tokens", "结果"}
 	got := headerCells(head)
 	if len(got) != len(want) {
 		t.Fatalf("表头应有 %d 列，实际 %d 列：%v", len(want), len(got), got)

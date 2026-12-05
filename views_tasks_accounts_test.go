@@ -46,3 +46,52 @@ func TestTaskRowFallsBackToIdentifier(t *testing.T) {
 		t.Errorf("任务页应复用账号页的 acct-name 结构: %s", html)
 	}
 }
+
+// 请求日志的账号列必须解析成与账号页一致的身份。
+//
+// 这一列曾被整列删掉：记录里存的是 CPA 的运行时 auth index，无法与 uid 对上，
+// 只能显示 "WorkBuddy 7edb3b68871f4d16"。现在记录带 uid，能还原身份了。
+func TestCallRecordShowsAccountIdentity(t *testing.T) {
+	resetState()
+	entries := []map[string]any{
+		{
+			"auth_index": "codebuddy-cn-1.json",
+			"provider":   workBuddyProviderKey,
+			"storage_json": mustStorage(t, map[string]any{
+				"accessToken": jwtFor(t, map[string]any{
+					"preferred_username": "17612345678",
+					"nickname":           "Black Hawk",
+					"sub":                "uid-cn-1",
+				}),
+				"domain": "www.codebuddy.cn",
+				"uid":    "uid-cn-1",
+			}),
+		},
+	}
+	installAuthList(t, entries)
+	if _, err := callHost("host.auth.list", map[string]any{}); err != nil {
+		t.Fatalf("host.auth.list: %v", err)
+	}
+
+	rec := callRecord{UID: "uid-cn-1", ProviderID: workBuddyProviderKey, Model: "glm-5.3", StatusCode: 200}
+	name, contact := callAccountIdentity(rec)
+	if name != "Black Hawk" {
+		t.Errorf("账号列主标题 = %q, want Black Hawk", name)
+	}
+	if contact == "" {
+		t.Error("账号列应带脱敏联系方式")
+	}
+
+	// 账号已不存在时不能渲染空单元格。
+	name2, _ := callAccountIdentity(callRecord{UID: "gone-uid"})
+	if name2 == "" || name2 == "—" && false {
+		t.Errorf("未知账号应回退为可辨识文本，got %q", name2)
+	}
+	html := renderCallTable([]callRecord{rec})
+	if !strings.Contains(html, "账号</th>") {
+		t.Errorf("请求日志表头应含账号列: %s", html)
+	}
+	if !strings.Contains(html, "Black Hawk") {
+		t.Errorf("请求日志行应显示姓名: %s", html)
+	}
+}
