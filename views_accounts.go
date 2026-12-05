@@ -184,17 +184,26 @@ func renderAccountRow(a workBuddyAccount) string {
 	var b strings.Builder
 	b.WriteString(`<tr data-status="` + filterStatus + `" data-search="` + html.EscapeString(searchText) + `">`)
 
-	// Name with the uid abbreviated underneath.
+	// Primary line: the account's own name. Secondary line: the sign-in contact.
+	//
+	// The label used to be "WorkBuddy <uuid>" — a product name plus an id, with the real
+	// name only appearing when the credential file happened to carry a nickname (it
+	// usually does not). The token knows who the account is, so that is what the first
+	// line shows now; the masked phone/email beneath it is what actually tells two
+	// accounts apart.
 	b.WriteString(`<td class="bar ` + bar + `" data-label="账号">`)
-	// The label is "WorkBuddy <uuid>" — a name and an identifier. Split for display: the
-	// name on the first line, the identifier beneath it. On one line the pair is 46
-	// characters, which no sane column width holds, and clipping it mid-uuid is worse
-	// than useless because two accounts then look identical up to the cut.
 	displayName, identifier := splitAccountLabel(a.Label, ident)
+	if a.DisplayName != "" {
+		displayName = a.DisplayName
+	}
+	secondary := a.Contact
+	if secondary == "" {
+		secondary = identifier
+	}
 	b.WriteString(`<div class="acct-name"><strong>` + html.EscapeString(displayName) + `</strong>`)
-	if identifier != "" {
-		b.WriteString(`<span class="uid mono" title="` + html.EscapeString(identifier) + `">` +
-			html.EscapeString(identifier) + `</span>`)
+	if secondary != "" {
+		b.WriteString(`<span class="uid mono" title="` + html.EscapeString(secondary) + `">` +
+			html.EscapeString(secondary) + `</span>`)
 	}
 	b.WriteString(`</div>`)
 	b.WriteString(`</td>`)

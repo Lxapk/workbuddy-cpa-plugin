@@ -36,6 +36,16 @@ type workBuddyAccount struct {
 	UID string `json:"uid"`
 	// Nickname mirrors W1.d's display name when the provider supplied one.
 	Nickname string `json:"nickname,omitempty"`
+	// DisplayName is the account's own name, resolved from the token's JWT claims
+	// (name / nickname / given+family). The credential file's nickname is usually
+	// empty and display_name is the fixed product string, so without this the panel
+	// could only show a uid fragment. Empty when the token carries no name.
+	DisplayName string `json:"display_name,omitempty"`
+	// Contact is the sign-in identifier, masked: the phone number for the domestic
+	// realm, the email address for the international one. Masked because the panel
+	// is often screenshotted when asking for help, and an account list is exactly
+	// where a leaked number or address does damage.
+	Contact string `json:"contact,omitempty"`
 	// Domain is the stored region domain ("" when unset).
 	Domain string `json:"domain"`
 	// Region is the derived region key: "cn" or "global" (a2/b.java:284).
@@ -231,12 +241,18 @@ func loadWorkBuddyAccounts() ([]workBuddyAccount, error) {
 			continue
 		}
 
+		displayName := accountDisplayName(creds)
 		account := workBuddyAccount{
-			credentials:  creds,
-			AuthIndex:    entry.AuthIndex,
-			Label:        firstNonEmpty(entry.Label, entry.Name, creds.Nickname, creds.UID, entry.AuthIndex),
+			credentials: creds,
+			AuthIndex:   entry.AuthIndex,
+			// The name resolved from the token wins over the file's nickname, which is
+			// usually empty. Falling back to the uid fragment keeps the row identifiable
+			// when the token carries no name at all.
+			Label:        firstNonEmpty(entry.Label, displayName, creds.Nickname, creds.UID, entry.AuthIndex),
 			UID:          creds.UID,
 			Nickname:     creds.Nickname,
+			DisplayName:  displayName,
+			Contact:      accountContact(creds),
 			Domain:       creds.Domain,
 			Region:       workBuddyRegionForCredentials(creds),
 			EnterpriseID: creds.EnterpriseID,
