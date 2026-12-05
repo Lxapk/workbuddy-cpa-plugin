@@ -95,3 +95,44 @@ func TestCallRecordShowsAccountIdentity(t *testing.T) {
 		t.Errorf("请求日志行应显示姓名: %s", html)
 	}
 }
+
+// 签到记录表同样要用姓名 + 脱敏联系方式。
+//
+// 这张表曾经直接打印记录的 label，于是同一次签到里的账号名与上方账号表
+// 对不上。三张表（账号表、任务表、签到/请求日志）现在共用同一套规则。
+func TestCheckinRowShowsAccountIdentity(t *testing.T) {
+	resetState()
+	entries := []map[string]any{
+		{
+			"auth_index": "codebuddy-cn-1.json",
+			"provider":   workBuddyProviderKey,
+			"storage_json": mustStorage(t, map[string]any{
+				"accessToken": jwtFor(t, map[string]any{
+					"preferred_username": "17612345678",
+					"nickname":           "Black Hawk",
+					"sub":                "uid-cn-1",
+				}),
+				"domain": "www.codebuddy.cn",
+				"uid":    "uid-cn-1",
+			}),
+		},
+	}
+	installAuthList(t, entries)
+	if _, err := callHost("host.auth.list", map[string]any{}); err != nil {
+		t.Fatalf("host.auth.list: %v", err)
+	}
+
+	name, contact := checkinAccountIdentity(checkinResult{UID: "uid-cn-1", Label: "WorkBuddy abc123"})
+	if name != "Black Hawk" {
+		t.Errorf("签到记录账号名 = %q, want Black Hawk", name)
+	}
+	if contact == "" {
+		t.Error("签到记录应带脱敏联系方式")
+	}
+
+	// 账号已不存在时不能渲染空。
+	name2, _ := checkinAccountIdentity(checkinResult{Label: "WorkBuddy gone"})
+	if name2 == "" {
+		t.Error("未知账号应回退为可辨识文本")
+	}
+}

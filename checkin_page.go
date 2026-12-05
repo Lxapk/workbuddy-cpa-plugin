@@ -388,8 +388,15 @@ func renderRun(run checkinRun) string {
 		case r.Already:
 			class, text = "warn", "已签到"
 		}
-		label := firstNonEmpty(r.Label, r.AuthID)
-		b.WriteString(`<tr><td data-label="账号">` + html.EscapeString(label) + `</td>`)
+		// Same identity rules as every other table: the name on the first line, the
+		// masked sign-in contact beneath. This one used to print the record's raw
+		// label, so a check-in run named its accounts differently from the list above it.
+		name, contact := checkinAccountIdentity(r)
+		b.WriteString(`<tr><td data-label="账号">` + html.EscapeString(name))
+		if contact != "" {
+			b.WriteString(`<span class="uid mono">` + html.EscapeString(contact) + `</span>`)
+		}
+		b.WriteString(`</td>`)
 		b.WriteString(`<td><code>` + html.EscapeString(firstNonEmpty(r.UID, r.AuthID)) + `</code></td>`)
 		b.WriteString(`<td class="` + class + `">` + text + `</td>`)
 		msg := firstNonEmpty(r.Error, r.Message)
@@ -398,6 +405,34 @@ func renderRun(run checkinRun) string {
 	}
 	b.WriteString(`</table></div>`)
 	return b.String()
+}
+
+// checkinAccountIdentity resolves a check-in result to the account's display name
+// and masked sign-in contact, using the same rules as the account table.
+//
+// The lookup is by uid through the account inventory. A result for an account that
+// has since been removed falls back to its own label, and as a last resort the uid,
+// so a row never renders an empty cell.
+func checkinAccountIdentity(r checkinResult) (name, contact string) {
+	uid := strings.TrimSpace(r.UID)
+	if uid == "" {
+		uid = canonicalUID(strings.TrimSpace(r.AuthID))
+	}
+	if uid != "" {
+		for _, account := range listWorkBuddyAccounts() {
+			if !strings.EqualFold(strings.TrimSpace(account.UID), uid) {
+				continue
+			}
+			name = firstNonEmpty(account.DisplayName, account.Label, r.Label, uid)
+			contact = account.Contact
+			return name, contact
+		}
+	}
+	name = firstNonEmpty(r.Label, uid, r.AuthID)
+	if name == "" {
+		name = "—"
+	}
+	return name, ""
 }
 
 func checkinPageHead() string {

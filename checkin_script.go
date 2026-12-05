@@ -95,12 +95,16 @@ func checkinPageScript() string {
       return out;
     }
     out += '<table><tr><th>账号</th><th>UID</th><th>结果</th><th>说明</th><th>码</th></tr>';
+    // 账号列使用后端带回的身份：姓名做主标题，脱敏联系方式做副标题，
+    // 与上方的账号表、任务表保持一致。旧记录没有这两个字段时退回 label。
     rs.forEach(function (r) {
       var cls = 'ok', text = '成功';
       if (r.error) { cls = 'bad'; text = '错误'; }
       else if (!r.success) { cls = 'bad'; text = '失败'; }
       else if (r.already_checked_in) { cls = 'warn'; text = '已签到'; }
-      out += '<tr><td>' + esc(r.label || r.auth_id) + '</td>' +
+      var name = esc(r.display_name || r.label || r.auth_id);
+      var sub = r.contact ? '<span class="uid mono">' + esc(r.contact) + '</span>' : '';
+      out += '<tr><td>' + name + sub + '</td>' +
         '<td><code>' + esc(r.uid || r.auth_id) + '</code></td>' +
         '<td class="' + cls + '">' + text + '</td>' +
         '<td>' + esc(r.error || r.message) + '</td>' +

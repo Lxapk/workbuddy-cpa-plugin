@@ -315,13 +315,21 @@ func renderNoteTable(notes []callRecord) string {
 		if !rec.StartedAt.IsZero() {
 			when = rec.StartedAt.In(panelLocation).Format("01-02 15:04:05")
 		}
-		account := firstNonEmpty(rec.Label, rec.UID)
+		// Same identity rules as the other tables. This one used to print the record's
+		// raw label, which for an event stamped before uids were carried was the runtime
+		// auth index — a different string from what the accounts page calls the same
+		// account. Resolving through the inventory keeps all three tables agreeing.
+		account, contact := callAccountIdentity(rec)
 		if account == "" {
 			account = "—"
 		}
 		b.WriteString(`<tr>`)
 		b.WriteString(`<td class="mono" data-label="时间">` + html.EscapeString(when) + `</td>`)
-		b.WriteString(`<td data-label="账号">` + html.EscapeString(account) + `</td>`)
+		b.WriteString(`<td data-label="账号">` + html.EscapeString(account))
+		if contact != "" {
+			b.WriteString(`<span class="uid mono">` + html.EscapeString(contact) + `</span>`)
+		}
+		b.WriteString(`</td>`)
 		b.WriteString(`<td class="note wrap" data-label="事件">` + html.EscapeString(rec.Error) + `</td>`)
 		b.WriteString(`</tr>`)
 	}

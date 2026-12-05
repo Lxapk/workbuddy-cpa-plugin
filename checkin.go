@@ -51,11 +51,17 @@ func defaultCheckinSettings() checkinSettings {
 
 // checkinResult is one account's outcome, as shown on the management page.
 type checkinResult struct {
-	AuthID  string `json:"auth_id"`
-	Label   string `json:"label"`
-	UID     string `json:"uid"`
-	Domain  string `json:"domain"`
-	Success bool   `json:"success"`
+	AuthID string `json:"auth_id"`
+	Label  string `json:"label"`
+	UID    string `json:"uid"`
+	Domain string `json:"domain"`
+	// DisplayName and Contact mirror the account table so the check-in result rows
+	// name accounts the same way the list above them does. Filled where the row is
+	// built, because the page renders these rows client-side and has no access to
+	// the inventory.
+	DisplayName string `json:"display_name,omitempty"`
+	Contact     string `json:"contact,omitempty"`
+	Success     bool   `json:"success"`
 	// Skipped marks an account the pass deliberately did not check in, such as
 	// an international credential with no check-in endpoint. It is distinct from
 	// a failure so the UI does not paint it red.
@@ -365,6 +371,10 @@ func checkinOne(account checkinAccount, cfg checkinSettings) checkinResult {
 		UID:       account.Creds.UID,
 		Domain:    account.Creds.Domain,
 		CheckedAt: time.Now(),
+		// The page draws these rows client-side, so the identity has to travel with
+		// the result — the browser has no access to the account inventory.
+		DisplayName: accountDisplayName(account.Creds),
+		Contact:     accountContact(account.Creds),
 	}
 
 	// The international build has no check-in endpoint (see
